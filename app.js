@@ -316,7 +316,16 @@
   });
 
   async function startApp() {
-    try {
+  if ('serviceWorker' in navigator &&
+      location.protocol === 'https:') {
+    navigator.serviceWorker.register('./sw.js')
+      .catch(error => console.error(
+        'Offline režim se nepodařilo aktivovat:', error
+      ));
+  }
+
+  try { 
+    
       await window.DayflowDB.open();
       databaseReady = true;
       await navigate('home');
