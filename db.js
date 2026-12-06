@@ -272,7 +272,7 @@
 
     return new Promise((resolve, reject) => {
       const transaction = db.transaction(STORE_NAME, 'readwrite');
-      const request = transaction.objectStore(STORE_NAME).delete(numericId);
+      transaction.objectStore(STORE_NAME).delete(numericId);
 
       transaction.oncomplete = () => resolve(true);
       transaction.onerror = () => reject(
@@ -308,7 +308,16 @@
       throw new Error('Soubor zálohy nemá platný formát.');
     }
 
-    if (jsonText.length > MAX_BACKUP_SIZE) {
+    // Kontrola skutečné velikosti v UTF-8 bajtech.
+    let backupSize;
+
+    try {
+      backupSize = new TextEncoder().encode(jsonText).byteLength;
+    } catch {
+      throw new Error('Velikost zálohy se nepodařilo ověřit.');
+    }
+
+    if (backupSize > MAX_BACKUP_SIZE) {
       throw new Error('Záloha je příliš velká. Maximum je 5 MB.');
     }
 
