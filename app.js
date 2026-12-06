@@ -111,6 +111,15 @@
           </span>
           <span class="arrow">→</span>
         </button>
+
+        <button class="feature-card" data-page="data">
+          <span class="feature-icon">⇄</span>
+          <span>
+            <strong>Správa dat</strong>
+            <small>Zálohování a obnovení</small>
+          </span>
+          <span class="arrow">→</span>
+        </button>
       </section>
     `;
   }
@@ -346,6 +355,171 @@
     document.querySelector('#meal-cancel').hidden = true;
   }
 
+  function showData() {
+    main.innerHTML = `
+      <section class="page-intro">
+        <p class="eyebrow">TVOJE DATA</p>
+        <h1 class="page-heading">Správa dat</h1>
+        <p>Vytvoř si zálohu nebo obnov záznamy ze souboru.</p>
+      </section>
+
+      <section class="panel">
+        <h3>Export zálohy</h3>
+        <p class="muted">
+          Stáhne všechny tvoje záznamy do souboru JSON.
+        </p>
+
+        <button
+          class="primary-button"
+          id="export-backup"
+          type="button"
+        >
+          ↓ Exportovat zálohu
+        </button>
+      </section>
+
+      <section class="panel">
+        <h3>Import zálohy</h3>
+        <p class="muted">
+          Vyber dříve vytvořenou zálohu DAYFLOW.
+          Importovaná data se sloučí s tvými současnými záznamy.
+        </p>
+
+        <label class="field-label" for="backup-file">
+          Soubor zálohy
+        </label>
+
+        <input
+          class="text-input"
+          id="backup-file"
+          type="file"
+          accept=".json,application/json"
+        >
+
+        <button
+          class="primary-button"
+          id="import-backup"
+          type="button"
+        >
+          ↑ Obnovit ze zálohy
+        </button>
+      </section>
+
+      <div id="backup-status" aria-live="polite"></div>
+
+      <div class="notice">
+        Import nemaže současné záznamy. Duplicitní jídla
+        se přeskočí a ostatní se přidají.
+      </div>
+    `;
+  }
+
+  async function exportBackup() {
+    const button = document.querySelector('#export-backup');
+
+    button.disabled = true;
+
+    try {
+      const json = await window.DayflowDB.exportBackup();
+
+      const blob = new Blob([json], {
+        type: 'application/json;charset=utf-8'
+      });
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+
+      const date = new Date().toISOString().slice(0, 10);
+
+      link.href = url;
+      link.download = `dayflow-zaloha-${date}.json`;
+
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      URL.revokeObjectURL(url);
+
+      showBackupStatus(
+        'Záloha byla připravena ke stažení.',
+        'success'
+      );
+    } catch (error) {
+      showBackupStatus(
+        'Export se nezdařil: ' + error.message,
+        'error'
+      );
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function importBackup() {
+    const fileInput = document.querySelector('#backup-file');
+    const button = document.querySelector('#import-backup');
+
+    const file = fileInput.files[0];
+
+    if (!file) {
+      showBackupStatus('Nejdříve vyber soubor zálohy.', 'error');
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      showBackupStatus('Soubor je příliš velký. Maximum je 5 MB.', 'error');
+      return;
+    }
+
+    if (
+      !file.name.toLowerCase().endsWith('.json') &&
+      file.type !== 'application/json'
+    ) {
+      showBackupStatus('Vyber soubor JSON.', 'error');
+      return;
+    }
+
+    const confirmed = confirm(
+      'Chceš sloučit tuto zálohu se současnými záznamy? ' +
+      'Stávající záznamy zůstanou zachovány.'
+    );
+
+    if (!confirmed) return;
+
+    button.disabled = true;
+
+    try {
+      const json = await file.text();
+      const result = await window.DayflowDB.importBackup(json);
+
+      showBackupStatus(
+        `Hotovo! Přidáno: ${result.imported}. ` +
+        `Přeskočeno jako duplicita: ${result.skipped}.`,
+        'success'
+      );
+
+      fileInput.value = '';
+    } catch (error) {
+      showBackupStatus(
+        'Import se nezdařil: ' + error.message,
+        'error'
+      );
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function showBackupStatus(message, type) {
+    const status = document.querySelector('#backup-status');
+
+    if (!status) return;
+
+    status.innerHTML = `
+      <div class="notice ${type === 'success' ? 'backup-success' : 'backup-error'}">
+        ${escapeHTML(message)}
+      </div>
+    `;
+  }
+
   function showRecipes() {
     main.innerHTML = `
       <section class="page-intro">
@@ -406,7 +580,13 @@
   }
 
   async function navigate(page) {
-    const validPages = ['home', 'food', 'recipes', 'movement'];
+    const validPages = [
+      'home',
+      'food',
+      'recipes',
+      'movement',
+      'data'
+    ];
 
     if (!validPages.includes(page)) return;
 
@@ -417,6 +597,7 @@
     if (page === 'food') await showFood();
     if (page === 'recipes') showRecipes();
     if (page === 'movement') showMovement();
+    if (page === 'data') showData();
 
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
@@ -426,6 +607,16 @@
 
     if (pageButton) {
       navigate(pageButton.dataset.page);
+      return;
+    }
+
+    if (event.target.closest('#export-backup')) {
+      await exportBackup();
+      return;
+    }
+
+    if (event.target.closest('#import-backup')) {
+      await importBackup();
       return;
     }
 
@@ -440,7 +631,7 @@
 
       try {
         await editMeal(id);
-      } catch (error) {
+      } catch {
         alert('Záznam se nepodařilo načíst.');
       } finally {
         editButton.disabled = false;
@@ -468,7 +659,7 @@
       try {
         await window.DayflowDB.deleteMeal(id);
         await refreshMeals();
-      } catch (error) {
+      } catch {
         alert('Záznam se nepodařilo smazat.');
         deleteButton.disabled = false;
       }
@@ -481,21 +672,17 @@
     event.preventDefault();
 
     const form = event.target;
-    const input = form.querySelector('#meal-name');
-    const category = form.querySelector('#meal-category');
-    const date = form.querySelector('#meal-date');
-    const note = form.querySelector('#meal-note');
-    const button = form.querySelector('#meal-submit');
 
     const data = {
-      name: input.value.trim(),
-      category: category.value,
-      consumedAt: date.value,
-      note: note.value.trim()
+      name: form.querySelector('#meal-name').value.trim(),
+      category: form.querySelector('#meal-category').value,
+      consumedAt: form.querySelector('#meal-date').value,
+      note: form.querySelector('#meal-note').value.trim()
     };
 
     if (!data.name || !data.consumedAt) return;
 
+    const button = form.querySelector('#meal-submit');
     button.disabled = true;
 
     try {
