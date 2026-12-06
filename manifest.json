@@ -1,0 +1,13 @@
+{
+  "id": "./",
+  "name": "DAYFLOW",
+  "short_name": "DAYFLOW",
+  "description": "Tvůj den. Tvým tempem.",
+  "lang": "cs",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#101713",
+  "theme_color": "#101713"
+}
