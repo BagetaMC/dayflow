@@ -6,6 +6,19 @@
   const DB_VERSION = 2;
   const STORE_NAME = 'meals';
 
+  const BACKUP_FORMAT = 'DAYFLOW_BACKUP';
+  const BACKUP_VERSION = 1;
+  const MAX_BACKUP_SIZE = 5 * 1024 * 1024;
+  const MAX_MEALS = 5000;
+
+  const ALLOWED_CATEGORIES = [
+    'Snídaně',
+    'Svačina',
+    'Oběd',
+    'Večeře',
+    'Ostatní'
+  ];
+
   let databasePromise = null;
 
   function openDatabase() {
@@ -20,7 +33,7 @@
     databasePromise = new Promise((resolve, reject) => {
       const request = indexedDB.open(DB_NAME, DB_VERSION);
 
-      request.onupgradeneeded = event => {
+      request.onupgradeneeded = () => {
         const db = request.result;
         const transaction = request.transaction;
         let store;
@@ -42,15 +55,16 @@
 
         cursorRequest.onsuccess = () => {
           const cursor = cursorRequest.result;
-
           if (!cursor) return;
 
           const meal = cursor.value;
 
           if (!meal.category) meal.category = 'Ostatní';
           if (typeof meal.note !== 'string') meal.note = '';
+
           if (!meal.consumedAt) {
-            meal.consumedAt = meal.createdAt || new Date().toISOString();
+            meal.consumedAt =
+              meal.createdAt || new Date().toISOString();
           }
 
           cursor.update(meal);
@@ -88,28 +102,29 @@
   }
 
   function validateMeal(data) {
-    if (!data || typeof data !== 'object') {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
       throw new Error('Neplatná data jídla.');
     }
 
-    const name = String(data.name || '').trim();
-    const category = String(data.category || '').trim();
-    const note = String(data.note || '').trim();
-    const consumedAt = String(data.consumedAt || '');
+    if (
+      typeof data.name !== 'string' ||
+      typeof data.category !== 'string' ||
+      typeof data.note !== 'string' ||
+      typeof data.consumedAt !== 'string'
+    ) {
+      throw new Error('Záznam obsahuje neplatné údaje.');
+    }
 
-    const allowedCategories = [
-      'Snídaně',
-      'Svačina',
-      'Oběd',
-      'Večeře',
-      'Ostatní'
-    ];
+    const name = data.name.trim();
+    const category = data.category.trim();
+    const note = data.note.trim();
+    const consumedAt = data.consumedAt;
 
     if (!name || name.length > 200) {
       throw new Error('Název musí mít 1 až 200 znaků.');
     }
 
-    if (!allowedCategories.includes(category)) {
+    if (!ALLOWED_CATEGORIES.includes(category)) {
       throw new Error('Vyber platnou kategorii jídla.');
     }
 
@@ -119,7 +134,10 @@
 
     const date = new Date(consumedAt);
 
-    if (!consumedAt || Number.isNaN(date.getTime())) {
+    if (
+      !consumedAt ||
+      Number.isNaN(date.getTime())
+    ) {
       throw new Error('Zadej platné datum a čas.');
     }
 
@@ -129,6 +147,26 @@
       note,
       consumedAt: date.toISOString()
     };
+  }
+
+  function validTimestamp(value) {
+    if (typeof value !== 'string') return false;
+
+    const date = new Date(value);
+
+    return (
+      !Number.isNaN(date.getTime()) &&
+      date.toISOString() === value
+    );
+  }
+
+  function mealFingerprint(meal) {
+    return JSON.stringify([
+      meal.name.trim().toLocaleLowerCase('cs'),
+      meal.category,
+      meal.note.trim(),
+      meal.consumedAt
+    ]);
   }
 
   async function addMeal(data) {
@@ -195,7 +233,8 @@
         transaction.error || new Error('Úprava se nezdařila.')
       );
       transaction.onabort = () => reject(
-        transaction.error || new Error('Záznam nebyl nalezen nebo úprava selhala.')
+        transaction.error ||
+        new Error('Záznam nebyl nalezen nebo úprava selhala.')
       );
     });
   }
@@ -245,11 +284,150 @@
     });
   }
 
+  async function exportBackup() {
+    const meals = await getMeals();
+
+    const backup = {
+      format: BACKUP_FORMAT,
+      version: BACKUP_VERSION,
+      exportedAt: new Date().toISOString(),
+      meals: meals.map(meal => ({
+        name: meal.name,
+        category: meal.category || 'Ostatní',
+        note: meal.note || '',
+        consumedAt: meal.consumedAt || meal.createdAt,
+        createdAt: meal.createdAt
+      }))
+    };
+
+    return JSON.stringify(backup, null, 2);
+  }
+
+  async function importBackup(jsonText) {
+    if (typeof jsonText !== 'string') {
+      throw new Error('Soubor zálohy nemá platný formát.');
+    }
+
+    if (jsonText.length > MAX_BACKUP_SIZE) {
+      throw new Error('Záloha je příliš velká. Maximum je 5 MB.');
+    }
+
+    let backup;
+
+    try {
+      backup = JSON.parse(jsonText);
+    } catch {
+      throw new Error('Soubor neobsahuje platný JSON.');
+    }
+
+    if (
+      !backup ||
+      typeof backup !== 'object' ||
+      Array.isArray(backup) ||
+      backup.format !== BACKUP_FORMAT ||
+      backup.version !== BACKUP_VERSION ||
+      !Array.isArray(backup.meals)
+    ) {
+      throw new Error('Toto není platná záloha DAYFLOW.');
+    }
+
+    if (!validTimestamp(backup.exportedAt)) {
+      throw new Error('Záloha obsahuje neplatné datum vytvoření.');
+    }
+
+    if (backup.meals.length > MAX_MEALS) {
+      throw new Error('Záloha obsahuje příliš mnoho záznamů.');
+    }
+
+    const importedMeals = backup.meals.map(meal => {
+      const clean = validateMeal(meal);
+
+      if (!validTimestamp(meal.createdAt)) {
+        throw new Error('Záznam obsahuje neplatné datum vytvoření.');
+      }
+
+      return {
+        ...clean,
+        createdAt: meal.createdAt
+      };
+    });
+
+    const db = await openDatabase();
+
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(STORE_NAME, 'readwrite');
+      const store = transaction.objectStore(STORE_NAME);
+      const getAllRequest = store.getAll();
+
+      let imported = 0;
+      let skipped = 0;
+
+      getAllRequest.onsuccess = () => {
+        const existingMeals = getAllRequest.result || [];
+
+        const fingerprints = new Set(
+          existingMeals.map(meal => {
+            try {
+              return mealFingerprint({
+                name: meal.name || '',
+                category: meal.category || 'Ostatní',
+                note: meal.note || '',
+                consumedAt: meal.consumedAt || meal.createdAt
+              });
+            } catch {
+              return '';
+            }
+          })
+        );
+
+        for (const meal of importedMeals) {
+          const fingerprint = mealFingerprint(meal);
+
+          if (fingerprints.has(fingerprint)) {
+            skipped++;
+            continue;
+          }
+
+          fingerprints.add(fingerprint);
+
+          store.add({
+            name: meal.name,
+            category: meal.category,
+            note: meal.note,
+            consumedAt: meal.consumedAt,
+            createdAt: meal.createdAt
+          });
+
+          imported++;
+        }
+      };
+
+      transaction.oncomplete = () => {
+        resolve({
+          imported,
+          skipped
+        });
+      };
+
+      transaction.onerror = () => reject(
+        transaction.error ||
+        new Error('Import se nezdařil.')
+      );
+
+      transaction.onabort = () => reject(
+        transaction.error ||
+        new Error('Import byl přerušen. Databáze nebyla změněna.')
+      );
+    });
+  }
+
   window.DayflowDB = Object.freeze({
     open: openDatabase,
     addMeal,
     updateMeal,
     getMeals,
-    deleteMeal
+    deleteMeal,
+    exportBackup,
+    importBackup
   });
 })();
