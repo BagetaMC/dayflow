@@ -438,7 +438,11 @@
       link.click();
       link.remove();
 
-      URL.revokeObjectURL(url);
+      // URL nerušíme okamžitě, aby měl prohlížeč čas
+      // zahájit stahování souboru.
+      setTimeout(() => {
+        URL.revokeObjectURL(url);
+      }, 60000);
 
       showBackupStatus(
         'Záloha byla připravena ke stažení.',
