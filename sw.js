@@ -1,5 +1,5 @@
 
-const CACHE_NAME = 'dayflow-shell-v2';
+const CACHE_NAME = 'dayflow-shell-v3';
 
 const APP_FILES = [
   './',
