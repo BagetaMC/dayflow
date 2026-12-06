@@ -1,3 +1,4 @@
+
 (function () {
   'use strict';
 
@@ -5,7 +6,15 @@
   const navButtons = document.querySelectorAll('.nav-item');
 
   let currentPage = 'home';
-  let databaseReady = false;
+  let editingMealId = null;
+
+  const categories = [
+    'Snídaně',
+    'Svačina',
+    'Oběd',
+    'Večeře',
+    'Ostatní'
+  ];
 
   function escapeHTML(value) {
     return String(value).replace(/[&<>"']/g, character => ({
@@ -25,9 +34,24 @@
     return date.toLocaleString('cs-CZ', {
       day: 'numeric',
       month: 'long',
+      year: 'numeric',
       hour: '2-digit',
       minute: '2-digit'
     });
+  }
+
+  function toLocalDateTime(value) {
+    const date = value ? new Date(value) : new Date();
+
+    if (Number.isNaN(date.getTime())) {
+      return toLocalDateTime(new Date().toISOString());
+    }
+
+    const offset = date.getTimezoneOffset() * 60000;
+
+    return new Date(date.getTime() - offset)
+      .toISOString()
+      .slice(0, 16);
   }
 
   function setActiveNavigation(page) {
@@ -92,6 +116,8 @@
   }
 
   async function showFood() {
+    editingMealId = null;
+
     main.innerHTML = `
       <section class="page-intro">
         <p class="eyebrow">TVÉ KAŽDODENNÍ ZÁZNAMY</p>
@@ -100,11 +126,13 @@
       </section>
 
       <section class="panel">
-        <h3>Co sis dal?</h3>
+        <h3 id="meal-form-heading">Co sis dal?</h3>
+
         <form id="meal-form">
           <label class="field-label" for="meal-name">
             Název jídla
           </label>
+
           <input
             class="text-input"
             id="meal-name"
@@ -115,8 +143,58 @@
             autocomplete="off"
             required
           >
-          <button class="primary-button" type="submit">
+
+          <label class="field-label" for="meal-category">
+            Kategorie
+          </label>
+
+          <select
+            class="text-input"
+            id="meal-category"
+            name="category"
+            required
+          >
+            ${categories.map(category => `
+              <option value="${category}">${category}</option>
+            `).join('')}
+          </select>
+
+          <label class="field-label" for="meal-date">
+            Datum a čas
+          </label>
+
+          <input
+            class="text-input"
+            id="meal-date"
+            name="date"
+            type="datetime-local"
+            required
+          >
+
+          <label class="field-label" for="meal-note">
+            Poznámka (nepovinná)
+          </label>
+
+          <textarea
+            class="text-input"
+            id="meal-note"
+            name="note"
+            maxlength="1000"
+            rows="3"
+            placeholder="Například: domácí recept..."
+          ></textarea>
+
+          <button class="primary-button" id="meal-submit" type="submit">
             + Uložit záznam
+          </button>
+
+          <button
+            class="secondary-button"
+            id="meal-cancel"
+            type="button"
+            hidden
+          >
+            Zrušit úpravu
           </button>
         </form>
       </section>
@@ -136,6 +214,9 @@
         Tvoje záznamy jsou uložené v tomto zařízení.
       </p>
     `;
+
+    document.querySelector('#meal-date').value =
+      toLocalDateTime(new Date().toISOString());
 
     await refreshMeals();
   }
@@ -167,15 +248,35 @@
         <article class="meal-item">
           <div class="meal-details">
             <div class="meal-name">${escapeHTML(meal.name)}</div>
-            <div class="meal-date">${escapeHTML(formatDate(meal.createdAt))}</div>
+
+            <div class="meal-date">
+              ${escapeHTML(meal.category || 'Ostatní')}
+              ·
+              ${escapeHTML(formatDate(meal.consumedAt || meal.createdAt))}
+            </div>
+
+            ${meal.note ? `
+              <p class="meal-note">${escapeHTML(meal.note)}</p>
+            ` : ''}
           </div>
-          <button
-            class="delete-button"
-            type="button"
-            data-delete="${Number(meal.id)}"
-          >
-            Smazat
-          </button>
+
+          <div class="meal-actions">
+            <button
+              class="edit-button"
+              type="button"
+              data-edit="${Number(meal.id)}"
+            >
+              Upravit
+            </button>
+
+            <button
+              class="delete-button"
+              type="button"
+              data-delete="${Number(meal.id)}"
+            >
+              Smazat
+            </button>
+          </div>
         </article>
       `).join('');
     } catch (error) {
@@ -187,6 +288,62 @@
       `;
       count.textContent = 'Chyba';
     }
+  }
+
+  async function editMeal(id) {
+    const meals = await window.DayflowDB.getMeals();
+    const meal = meals.find(item => item.id === id);
+
+    if (!meal) {
+      alert('Tento záznam už neexistuje.');
+      return;
+    }
+
+    editingMealId = id;
+
+    document.querySelector('#meal-name').value = meal.name;
+    document.querySelector('#meal-category').value =
+      categories.includes(meal.category) ? meal.category : 'Ostatní';
+
+    document.querySelector('#meal-date').value =
+      toLocalDateTime(meal.consumedAt || meal.createdAt);
+
+    document.querySelector('#meal-note').value = meal.note || '';
+
+    document.querySelector('#meal-form-heading').textContent =
+      'Upravit záznam';
+
+    document.querySelector('#meal-submit').textContent =
+      'Uložit změny';
+
+    document.querySelector('#meal-cancel').hidden = false;
+
+    document.querySelector('#meal-form').scrollIntoView({
+      behavior: 'smooth',
+      block: 'center'
+    });
+
+    document.querySelector('#meal-name').focus();
+  }
+
+  function cancelMealEdit() {
+    editingMealId = null;
+
+    const form = document.querySelector('#meal-form');
+    if (!form) return;
+
+    form.reset();
+
+    document.querySelector('#meal-date').value =
+      toLocalDateTime(new Date().toISOString());
+
+    document.querySelector('#meal-form-heading').textContent =
+      'Co sis dal?';
+
+    document.querySelector('#meal-submit').textContent =
+      '+ Uložit záznam';
+
+    document.querySelector('#meal-cancel').hidden = true;
   }
 
   function showRecipes() {
@@ -272,12 +429,39 @@
       return;
     }
 
+    const editButton = event.target.closest('[data-edit]');
+
+    if (editButton) {
+      const id = Number(editButton.dataset.edit);
+
+      if (!Number.isSafeInteger(id) || id < 1) return;
+
+      editButton.disabled = true;
+
+      try {
+        await editMeal(id);
+      } catch (error) {
+        alert('Záznam se nepodařilo načíst.');
+      } finally {
+        editButton.disabled = false;
+      }
+
+      return;
+    }
+
+    if (event.target.closest('#meal-cancel')) {
+      cancelMealEdit();
+      return;
+    }
+
     const deleteButton = event.target.closest('[data-delete]');
 
     if (deleteButton) {
       const id = Number(deleteButton.dataset.delete);
 
       if (!Number.isSafeInteger(id) || id < 1) return;
+
+      if (!confirm('Opravdu chceš tento záznam smazat?')) return;
 
       deleteButton.disabled = true;
 
@@ -296,38 +480,53 @@
 
     event.preventDefault();
 
-    const input = event.target.querySelector('#meal-name');
-    const button = event.target.querySelector('button[type="submit"]');
-    const name = input.value.trim();
+    const form = event.target;
+    const input = form.querySelector('#meal-name');
+    const category = form.querySelector('#meal-category');
+    const date = form.querySelector('#meal-date');
+    const note = form.querySelector('#meal-note');
+    const button = form.querySelector('#meal-submit');
 
-    if (!name || name.length > 200) return;
+    const data = {
+      name: input.value.trim(),
+      category: category.value,
+      consumedAt: date.value,
+      note: note.value.trim()
+    };
+
+    if (!data.name || !data.consumedAt) return;
 
     button.disabled = true;
 
     try {
-      await window.DayflowDB.addMeal(name);
-      input.value = '';
+      if (editingMealId !== null) {
+        await window.DayflowDB.updateMeal(editingMealId, data);
+      } else {
+        await window.DayflowDB.addMeal(data);
+      }
+
+      cancelMealEdit();
       await refreshMeals();
     } catch (error) {
-      alert('Jídlo se nepodařilo uložit: ' + error.message);
+      alert('Záznam se nepodařilo uložit: ' + error.message);
     } finally {
       button.disabled = false;
     }
   });
 
   async function startApp() {
-  if ('serviceWorker' in navigator &&
-      location.protocol === 'https:') {
-    navigator.serviceWorker.register('./sw.js')
-      .catch(error => console.error(
-        'Offline režim se nepodařilo aktivovat:', error
-      ));
-  }
+    if (
+      'serviceWorker' in navigator &&
+      location.protocol === 'https:'
+    ) {
+      navigator.serviceWorker.register('./sw.js')
+        .catch(error => console.error(
+          'Offline režim se nepodařilo aktivovat:', error
+        ));
+    }
 
-  try { 
-    
+    try {
       await window.DayflowDB.open();
-      databaseReady = true;
       await navigate('home');
     } catch (error) {
       main.innerHTML = `
